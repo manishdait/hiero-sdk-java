@@ -2,6 +2,8 @@
 package com.hedera.hashgraph.sdk;
 
 import com.esaulpaugh.headlong.rlp.RLPDecoder;
+
+import java.math.BigInteger;
 import java.util.Arrays;
 
 /**
@@ -91,6 +93,11 @@ public abstract class EthereumTransactionData {
         return signMessage(message, privateKey);
     }
 
+    private static final BigInteger SECP256K1_N =
+        new BigInteger("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", 16);
+    private static final BigInteger SECP256K1_HALF_N = SECP256K1_N.shiftRight(1);
+
+
     /**
      * Sign a raw message (already keccak256-able) with an ECDSA key and extract the r/s/recoveryId components.
      *
@@ -106,8 +113,24 @@ public abstract class EthereumTransactionData {
         byte[] signature = ecdsaKey.sign(message);
         byte[] r = Arrays.copyOfRange(signature, 0, 32);
         byte[] s = Arrays.copyOfRange(signature, 32, 64);
+
+        // The signer may return either (r, s) or (r, n - s). Both are valid, but only low-s is accepted.
+        BigInteger sInt = new BigInteger(1, s);
+        if (sInt.compareTo(SECP256K1_HALF_N) > 0) {
+            s = toFixed32(SECP256K1_N.subtract(sInt));
+        }
+
+        // Must be computed from the normalized s: flipping s flips the recovery parity.
         int recoveryId = ecdsaKey.getRecoveryId(r, s, message);
         return new SignatureData(r, s, recoveryId);
+    }
+
+    private static byte[] toFixed32(BigInteger value) {
+        byte[] raw = value.toByteArray();   // may have a leading 0x00 or be shorter than 32 bytes
+        byte[] out = new byte[32];
+        int len = Math.min(raw.length, 32);
+        System.arraycopy(raw, raw.length - len, out, 32 - len, len);
+        return out;
     }
 
     /**
